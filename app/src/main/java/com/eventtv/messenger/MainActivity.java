@@ -41,7 +41,7 @@ public class MainActivity extends AppCompatActivity {
 
     // 새 설치본은 이 버전 매개변수로 최신 메신저 HTML·JS를 다시 요청한다.
     private static final String MESSENGER_URL =
-        "https://eventtv-gpdc5ulb.manus.space/messenger?androidVersion=1.4.46";
+        "https://eventtv-gpdc5ulb.manus.space/messenger?androidVersion=1.4.47";
     private static volatile WeakReference<MainActivity> currentActivity = new WeakReference<>(null);
     private volatile boolean messengerPageReady = false;
     private WebView webView;
@@ -134,7 +134,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setUserAgentString(
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EventTVApp/1.4.46"
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EventTVApp/1.4.47"
         );
 
         // JavaScript → Android 브릿지
@@ -566,18 +566,21 @@ public class MainActivity extends AppCompatActivity {
         // JS에 androidBack 커스텀 이벤트를 먼저 전달해 열린 모바일 채팅방은 목록으로 복귀한다.
         webView.evaluateJavascript(
             "(function() {" +
-            "  var e = new CustomEvent('androidBack', { cancelable: true });" +
+            "  var e = new CustomEvent('androidBack', { cancelable: true, detail: {} });" +
             "  var handled = !window.dispatchEvent(e);" +
-            "  return handled ? 'handled' : 'nothandled';" +
+            "  return handled ? 'handled' : (e.detail.messengerScreen === 'chat-list' ? 'messenger-root' : 'nothandled');" +
             "})()",
             value -> {
                 // evaluateJavascript의 반환값은 JSON 문자열이므로 "nothandled"에도
                 // "handled"가 포함된다. 부분 문자열이 아닌 정확한 결과만 처리 완료로 본다.
                 boolean wasHandled = "\"handled\"".equals(value) || "handled".equals(value);
+                boolean atMessengerRoot = "\"messenger-root\"".equals(value) || "messenger-root".equals(value);
                 isHandlingSystemBack = false;
                 if (!wasHandled) {
                     runOnUiThread(() -> {
-                        if (webView.canGoBack()) {
+                        if (atMessengerRoot) {
+                            finishFromSystemBack();
+                        } else if (webView.canGoBack()) {
                             webView.goBack();
                         } else {
                             finishFromSystemBack();
@@ -589,8 +592,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void finishFromSystemBack() {
+        boolean wasEnabled = systemBackCallback != null && systemBackCallback.isEnabled();
         if (systemBackCallback != null) systemBackCallback.setEnabled(false);
-        getOnBackPressedDispatcher().onBackPressed();
+        try {
+            getOnBackPressedDispatcher().onBackPressed();
+        } finally {
+            // Root Back may only background this Activity. Re-entry must still reach JS.
+            if (systemBackCallback != null) systemBackCallback.setEnabled(wasEnabled);
+        }
     }
 
     /**
